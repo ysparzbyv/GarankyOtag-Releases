@@ -1,0 +1,44 @@
+name: Update Official Mirror
+
+on:
+  schedule:
+    - cron: "15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch-official:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch official VPN Gate CSV
+        run: |
+          mkdir -p mirrors
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 \
+            -A "Mozilla/5.0" \
+            "https://www.vpngate.net/api/iphone/" -o mirrors/latest.csv.tmp
+
+          if grep -qE "^(#HostName|\*vpn_servers)" mirrors/latest.csv.tmp; then
+            mv mirrors/latest.csv.tmp mirrors/latest.csv
+            echo "Updated mirrors/latest.csv ($(wc -c < mirrors/latest.csv) bytes)"
+          else
+            rm -f mirrors/latest.csv.tmp
+            echo "Upstream response missing expected header; keeping previous mirrors/latest.csv"
+            exit 0
+          fi
+
+      - name: Commit and push if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add mirrors/latest.csv
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "chore: update official mirror cache"
+            git push
+          fi
