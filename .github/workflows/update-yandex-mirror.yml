@@ -1,0 +1,42 @@
+name: Update Yandex Disk Mirror
+
+on:
+  schedule:
+    - cron: "30 * * * *" # Runs hourly at :30 UTC (offset from main mirror)
+  workflow_dispatch:
+
+jobs:
+  sync-yandex:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch official VPN Gate CSV
+        run: |
+          curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 \
+            -A "Mozilla/5.0" \
+            "https://www.vpngate.net/api/iphone/" -o latest.csv
+
+          if ! grep -qE "^(#HostName|\*vpn_servers)" latest.csv; then
+            echo "Upstream response missing expected header; skipping upload."
+            exit 0
+          fi
+          echo "Fetched latest.csv ($(wc -c < latest.csv) bytes)"
+
+      - name: Upload and overwrite on Yandex Disk
+        env:
+          YANDEX_TOKEN: ${{ secrets.YANDEX_DISK_TOKEN }}
+        run: |
+          # Ensure folder exists (ignore 409 if already exists)
+          curl -s -o /dev/null -X PUT \
+            -H "Authorization: OAuth ${YANDEX_TOKEN}" \
+            "https://cloud-api.yandex.net/v1/disk/resources?path=disk%3A%2FGarankyOtag" || true
+
+          # Request one-time upload URL (overwrite=true keeps the same public link!)
+          UPLOAD_JSON=$(curl -fsSL \
+            -H "Authorization: OAuth ${YANDEX_TOKEN}" \
+            "https://cloud-api.yandex.net/v1/disk/resources/upload?path=disk%3A%2FGarankyOtag%2Flatest.csv&overwrite=true")
+
+          UPLOAD_URL=$(echo "$UPLOAD_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['href'])")
+
+          # Upload CSV bytes directly to Yandex Disk
+          curl -fsSL -X PUT -T latest.csv "$UPLOAD_URL"
+          echo "Uploaded disk:/GarankyOtag/latest.csv successfully."
